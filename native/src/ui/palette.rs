@@ -69,6 +69,26 @@ pub(super) fn hand_in(text: &str, link: Link, window: &mut Window, cx: &mut App)
     open(Some(offer), window, cx);
 }
 
+/// `--queue`/`--queue-next` from outside: the link's song goes to the tail of the queue (or
+/// right behind the playing track) with no window shown and nothing asked, so a caller queueing
+/// on someone else's behalf never interrupts what is on screen. Only a song queues this way: a
+/// page, a room or a Spotify link has no one song to add, and anything unparseable is dropped —
+/// both only logged, since a caller that asked for quiet must not get a window or a toast raised
+/// at it either. On an empty queue the add starts playback, as "Add to queue" from a page does.
+pub(super) fn queue_link(args: &[String], next: bool, cx: &mut App) {
+    let how = if next { How::Next } else { How::Last };
+    match launch(args) {
+        Launch::Open(_, Link::Yt(target)) if target.kind == "song" => {
+            open_song(target.id, None, target.start, how, cx)
+        }
+        Launch::Open(text, _) => {
+            tracing::info!(link = %text, "--queue: not a song link, nothing queued")
+        }
+        Launch::Invalid => tracing::info!("--queue: no link in the arguments, nothing queued"),
+        Launch::Nothing => {}
+    }
+}
+
 fn open(offered: Option<Offer>, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Palette::new(offered, window, cx));
     OPEN.with_borrow_mut(|o| *o = Some(view.downgrade()));
@@ -803,6 +823,13 @@ mod tests {
             launch(&argv(&["https://limusic.app/listen/#ABC123"])),
             Launch::Open(_, super::Link::Room(_))
         ));
+        // `--queue` rides along as a flag and the link after it is still the one found.
+        assert_eq!(launch(&argv(&["--queue", short])), opens(short, "song", "dQw4w9WgXcQ", None));
+        assert_eq!(
+            launch(&argv(&["--queue-next", short])),
+            opens(short, "song", "dQw4w9WgXcQ", None)
+        );
+        assert_eq!(launch(&argv(&["--queue"])), Launch::Nothing);
         assert_eq!(launch(&argv(&["--autostart", "-psn_0_12345"])), Launch::Nothing);
         assert_eq!(launch(&argv(&[])), Launch::Nothing);
         assert_eq!(launch(&argv(&["daft punk"])), Launch::Invalid);
