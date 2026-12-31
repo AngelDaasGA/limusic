@@ -23,6 +23,10 @@ pub enum Msg {
     /// through the single-instance guard, or a `limusic://` open on macOS. Raw strings, as from
     /// the Tauri app's `LAUNCH_ARGS`: the window decides what a link means, once.
     OpenLink(Vec<String>),
+    /// `limusic-native --queue <link>` (or `--queue-next`): queue the link's song without showing
+    /// the window or asking, for a caller that must not interrupt what is on screen (a stream's
+    /// song requests). The bool is play-next instead of the tail. Raw strings, as `OpenLink`.
+    QueueLink(Vec<String>, bool),
     /// A global hotkey pressed, or what the system or desktop made of the bindings (D104).
     Hotkey(crate::hotkeys::News),
     /// A song started and `track_notifications` is on: the window decides whether it notifies.
@@ -40,11 +44,19 @@ pub enum Msg {
 }
 
 /// What a launch's arguments ask of the running app: a `--hotkey <action>` a desktop bound runs
-/// that action and leaves the window where it is; anything else shows the window and opens the
-/// arguments as a link.
+/// that action and leaves the window where it is, and a `--queue`/`--queue-next` queues its link
+/// the same quiet way; anything else shows the window and opens the arguments as a link.
 pub fn handed(args: Vec<String>) -> Vec<Msg> {
     if let Some(action) = limusic_core::hotkeys::hotkey_arg(&args) {
         return vec![Msg::Hotkey(crate::hotkeys::News::Pressed(action.to_owned()))];
+    }
+    // The first of the two flags wins, as the link after it is the one meant.
+    if let Some(next) = args.iter().find_map(|a| match a.as_str() {
+        "--queue" => Some(false),
+        "--queue-next" => Some(true),
+        _ => None,
+    }) {
+        return vec![Msg::QueueLink(args, next)];
     }
     let mut out = vec![Msg::Raise];
     if !args.is_empty() {
@@ -472,6 +484,32 @@ fn soften(svg: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    /// `--queue` is the quiet way in: no `Raise` rides along, or the window would come up over
+    /// whatever the caller was trying not to interrupt.
+    #[test]
+    fn a_queue_launch_queues_without_raising() {
+        let argv = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let link = "https://music.youtube.com/watch?v=dQw4w9WgXcQ";
+        assert!(matches!(
+            super::handed(argv(&["--queue", link])).as_slice(),
+            [super::Msg::QueueLink(_, false)]
+        ));
+        assert!(matches!(
+            super::handed(argv(&["--queue-next", link])).as_slice(),
+            [super::Msg::QueueLink(_, true)]
+        ));
+        // The first flag wins, and a plain link still raises and opens as before.
+        assert!(matches!(
+            super::handed(argv(&["--queue", "--queue-next", link])).as_slice(),
+            [super::Msg::QueueLink(_, false)]
+        ));
+        assert!(matches!(
+            super::handed(argv(&[link])).as_slice(),
+            [super::Msg::Raise, super::Msg::OpenLink(_)]
+        ));
+        assert!(matches!(super::handed(argv(&[])).as_slice(), [super::Msg::Raise]));
+    }
+
     #[test]
     fn every_icon_loads() {
         use gpui::AssetSource;
