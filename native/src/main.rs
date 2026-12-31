@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use limusic_core::{boot, cipher, host};
 
+#[cfg(target_os = "macos")]
 use front::Msg;
 
 /// The version, plus the commit CI built it from, so a tester's report or log names its build.
@@ -136,9 +137,14 @@ fn main() {
     // The login entry's flag is no link either: handed on, it would bring the window up.
     args.retain(|a| a != autostart::ARG);
     if !update::relaunched() {
-        // A `--hotkey` that found the app closed only starts it: its action is no link.
+        // A `--hotkey` that found the app closed only starts it: its action is no link. Anything
+        // else goes through `handed`, so a first launch with `--queue` queues quietly too instead
+        // of opening the palette; its `Raise` for a plain link is dropped before the window
+        // listens, and `open_link_args` shows the window itself.
         if limusic_core::hotkeys::hotkey_arg(&args).is_none() && !args.is_empty() {
-            let _ = tx.send(Msg::OpenLink(args));
+            for msg in front::handed(args) {
+                let _ = tx.send(msg);
+            }
         }
     }
     hotkeys::init(tx.clone());
