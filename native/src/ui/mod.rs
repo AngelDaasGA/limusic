@@ -134,9 +134,12 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
     // before the window existed is no snapshot, and is kept until the shell is up: the native
     // shape of the Tauri app's `LAUNCH_ARGS` (#348).
     let mut handed: Vec<Vec<String>> = Vec::new();
+    let mut queued: Vec<(Vec<String>, bool)> = Vec::new();
     while let Ok(msg) = rx.try_recv() {
-        if let Msg::OpenLink(args) = msg {
-            handed.push(args);
+        match msg {
+            Msg::OpenLink(args) => handed.push(args),
+            Msg::QueueLink(args, next) => queued.push((args, next)),
+            _ => {}
         }
     }
     let (pb, q) =
@@ -210,9 +213,13 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
         first_shown(window, cx);
     }
 
-    // A link the app was started with, once there is a shell to open it in.
+    // A link the app was started with, once there is a shell to open it in. A `--queue` the app
+    // was started with queues the same way, still without showing or asking anything.
     for args in handed {
         open_link_args(args, cx);
+    }
+    for (args, next) in queued {
+        palette::queue_link(&args, next, cx);
     }
 
     crate::probe::watch(cx);
@@ -239,6 +246,8 @@ pub fn open(state: Arc<AppState>, mut rx: UnboundedReceiver<Msg>, cx: &mut App) 
             cx.update(|cx| match msg {
                 Msg::Raise => show_main(cx),
                 Msg::OpenLink(args) => open_link_args(args, cx),
+                // No `show_main`: queueing from outside must not interrupt what is on screen.
+                Msg::QueueLink(args, next) => palette::queue_link(&args, next, cx),
                 Msg::Hotkey(news) => hotkeys::on_news(news, cx),
                 Msg::Notify { title, artists, even_focused } => {
                     crate::notify::track_changed(&title, &artists, even_focused, cx)
